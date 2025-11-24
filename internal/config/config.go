@@ -7,18 +7,16 @@ import (
 )
 
 type Config struct {
-	BasePath           string
-	StaticURLPath      string
-	StaticDir          string
-	TemplatePath       string
-	ProjectRoot        string
-	GameEnginePath     string
-	AnalysisEnginePath string
-	Port               string
-	DataDir            string
+	BasePath      string
+	StaticURLPath string
+	StaticDir     string
+	TemplatePath  string
+	ProjectRoot   string
+	StockfishPath string
+	Port          string
 }
 
-// Load reads config.env (if present), applies env vars and returns resolved paths.
+// Load reads environment variables and resolves paths for the minimal server.
 func Load() Config {
 	root := detectProjectRoot()
 	loadEnvFile(filepath.Join(root, "config.env"))
@@ -29,18 +27,9 @@ func Load() Config {
 		staticURL = basePath + "/static"
 	}
 
-	gamePath := os.Getenv("GAME_ENGINE_BIN")
-	if strings.TrimSpace(gamePath) == "" {
-		gamePath = filepath.Join(root, "chess")
-	}
-	analysisPath := os.Getenv("ANALYSIS_ENGINE_BIN")
-	if strings.TrimSpace(analysisPath) == "" {
-		if legacy := os.Getenv("ENGINE_BIN"); strings.TrimSpace(legacy) != "" {
-			analysisPath = legacy
-		}
-	}
-	if strings.TrimSpace(analysisPath) == "" {
-		analysisPath = gamePath
+	stockfish := strings.TrimSpace(os.Getenv("STOCKFISH_BIN"))
+	if stockfish == "" {
+		stockfish = filepath.Join(root, "stockfish", "stockfish-ubuntu-x86-64-avx2")
 	}
 
 	port := strings.TrimSpace(os.Getenv("PORT"))
@@ -48,22 +37,14 @@ func Load() Config {
 		port = "8000"
 	}
 
-	dataDir := os.Getenv("DATA_DIR")
-	if strings.TrimSpace(dataDir) == "" {
-		dataDir = filepath.Join(root, "data")
-	}
-	_ = os.MkdirAll(dataDir, 0o755)
-
 	return Config{
-		BasePath:           basePath,
-		StaticURLPath:      staticURL,
-		StaticDir:          filepath.Join(root, "server", "static"),
-		TemplatePath:       filepath.Join(root, "server", "templates", "index.html"),
-		ProjectRoot:        root,
-		GameEnginePath:     gamePath,
-		AnalysisEnginePath: analysisPath,
-		Port:               port,
-		DataDir:            dataDir,
+		BasePath:      basePath,
+		StaticURLPath: staticURL,
+		StaticDir:     filepath.Join(root, "server", "static"),
+		TemplatePath:  filepath.Join(root, "server", "templates", "index.html"),
+		ProjectRoot:   root,
+		StockfishPath: stockfish,
+		Port:          port,
 	}
 }
 

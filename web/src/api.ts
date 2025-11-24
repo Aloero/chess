@@ -1,39 +1,49 @@
-export type StatusMeta = {
-  legal_moves: string[];
-  in_check: boolean;
-  status: string;
-  winner: string | null;
+export type GameMode = "HUMAN_VS_STOCKFISH" | "STOCKFISH_VS_STOCKFISH";
+
+export type StockfishLimit = {
+  mode: "time" | "depth";
+  value: number;
 };
 
-export type GameSettings = {
-  player_color: "white" | "black";
-  move_time_ms: number;
-  depth: number;
-  mode: "time" | "depth";
-  adaptive: boolean;
-  last_eval_cp: number | null;
-  base_fen: string;
-  white_side: string;
-  black_side: string;
-  last_lines?: any;
-  time_base_sec: number;
-  time_increment_sec: number;
-  white_time_ms?: number;
-  black_time_ms?: number;
-  turn_started_at?: number;
+export type AnalyzeLine = {
+  score?: number;
+  mate?: number;
+  pv?: string[];
+  depth?: number;
+  seldepth?: number;
+  nodes?: number;
+  nps?: number;
+  index?: number;
+};
+
+export type AnalyzeResult = {
+  bestmove: string;
+  score?: number;
+  mate?: number;
+  pv?: string[];
+  depth?: number;
+  seldepth?: number;
+  nodes?: number;
+  nps?: number;
+  lines?: AnalyzeLine[];
 };
 
 export type GameState = {
+  id: string;
+  base_fen: string;
   fen: string;
   moves: string[];
   turn: "white" | "black";
-  legal_moves: string[];
   in_check: boolean;
   status: string;
-  winner: string | null;
-  settings: GameSettings;
-  engine_move?: string;
-  game_id?: string;
+  winner?: string;
+  legal_moves: string[];
+  mode: GameMode;
+  white: "HUMAN" | "ENGINE";
+  black: "HUMAN" | "ENGINE";
+  stockfish: StockfishLimit;
+  last_engine_move?: string;
+  last_analysis?: AnalyzeResult;
 };
 
 function detectBasePath() {
@@ -53,7 +63,6 @@ function detectBasePath() {
   if (path.includes("/static/")) {
     return path.slice(0, path.indexOf("/static/"));
   }
-  // fallback: root
   return "";
 }
 
@@ -62,114 +71,57 @@ export const API_BASE = detectBasePath();
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, init);
   if (!res.ok) {
-    throw new Error(await res.text());
+    const text = await res.text();
+    throw new Error(text || res.statusText);
   }
   return res.json();
 }
 
-export function fetchState(gameId?: string): Promise<GameState> {
-  const suffix = gameId ? `?game_id=${encodeURIComponent(gameId)}` : "";
-  return request<GameState>(`/api/state${suffix}`);
+export function fetchState(id?: string): Promise<GameState> {
+  const suffix = id ? `?id=${encodeURIComponent(id)}` : "";
+  return request<GameState>(`/api/game/state${suffix}`);
 }
 
-export function newGame(body: any, gameId?: string): Promise<GameState> {
-  const suffix = gameId ? `?game_id=${encodeURIComponent(gameId)}` : "";
-  return request<GameState>(`/api/new${suffix}`, {
+export function newGame(body: {
+  id?: string;
+  mode: GameMode;
+  human_color?: "white" | "black";
+  base_fen?: string;
+  stockfish: StockfishLimit;
+}): Promise<GameState> {
+  return request<GameState>("/api/game/new", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
 }
 
-export function sendMove(move: string, gameId?: string, token?: string): Promise<GameState> {
-  const suffix = gameId ? `?game_id=${encodeURIComponent(gameId)}` : "";
-  return request<GameState>(`/api/move${suffix}`, {
+export function sendMove(id: string, move: string): Promise<GameState> {
+  return request<GameState>("/api/game/move", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ move, token }),
+    body: JSON.stringify({ id, move }),
   });
 }
 
-export function undoMove(gameId?: string): Promise<GameState> {
-  const suffix = gameId ? `?game_id=${encodeURIComponent(gameId)}` : "";
-  return request<GameState>(`/api/undo${suffix}`, { method: "POST" });
-}
-
-export type AnalyzeResult = {
-  bestmove: string;
-  score?: number;
-  mate?: number;
-  pv?: string[];
-  lines?: { pv?: string[]; score?: number; mate?: number; depth?: number }[];
-  depth?: number;
-  nps?: number;
-  seldepth?: number;
-};
-
-export function hint(moves: string[], base_fen: string, multipv = 1, gameId?: string): Promise<AnalyzeResult> {
-  const suffix = gameId ? `?game_id=${encodeURIComponent(gameId)}` : "";
-  return request<AnalyzeResult>(`/api/hint${suffix}`, {
+export function engineMove(id: string): Promise<GameState> {
+  return request<GameState>("/api/game/engine-move", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ moves, base_fen, multipv }),
+    body: JSON.stringify({ id }),
   });
 }
 
-export function analyze(moves: string[], base_fen: string, multipv = 3, gameId?: string): Promise<AnalyzeResult> {
-  const suffix = gameId ? `?game_id=${encodeURIComponent(gameId)}` : "";
-  return request<AnalyzeResult>(`/api/analyze${suffix}`, {
+export function analyse(body: {
+  id?: string;
+  moves?: string[];
+  base_fen?: string;
+  stockfish?: StockfishLimit;
+  multipv?: number;
+}): Promise<AnalyzeResult> {
+  return request<AnalyzeResult>("/api/game/analyse", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ moves, base_fen, multipv }),
+    body: JSON.stringify(body),
   });
-}
-
-export type UserProfile = {
-  id: number;
-  name: string;
-};
-
-export type Challenge = {
-  id: string;
-  from_id: number;
-  to_id: number;
-  from_name: string;
-  to_name: string;
-  base: number;
-  inc: number;
-  ts: number;
-  game_id?: string;
-};
-
-export function registerUser(name: string, token?: string) {
-  return request<{ token: string; user: UserProfile }>("/api/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, token }),
-  });
-}
-
-export function fetchUsers(token?: string) {
-  const suffix = token ? `?token=${encodeURIComponent(token)}` : "";
-  return request<{ users: UserProfile[]; incoming: Challenge[]; outgoing: Challenge[] }>(`/api/users${suffix}`);
-}
-
-export function issueChallenge(token: string, target: number, base: number, inc: number, color?: "white" | "black") {
-  return request<{ challenge: Challenge }>("/api/challenge", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token, target, base, inc, color }),
-  });
-}
-
-export function acceptChallenge(token: string, id: string) {
-  return request<{ challenge: Challenge }>("/api/challenge/accept", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token, id }),
-  });
-}
-
-export function listGames() {
-  return request<{ games: string[] }>("/api/games");
 }

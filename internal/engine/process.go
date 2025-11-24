@@ -2,7 +2,6 @@ package engine
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,16 +10,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-
-	goprocess "github.com/shirou/gopsutil/v3/process"
 )
 
+// Process wraps a UCI engine (Stockfish) process.
 type Process struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	reader *bufio.Reader
 	mu     sync.Mutex
-	proc   *goprocess.Process
 }
 
 func NewProcess(path string) (*Process, error) {
@@ -44,9 +41,6 @@ func NewProcess(path string) (*Process, error) {
 		cmd:    cmd,
 		stdin:  stdin,
 		reader: bufio.NewReader(stdout),
-	}
-	if p, err := goprocess.NewProcess(int32(cmd.Process.Pid)); err == nil {
-		ep.proc = p
 	}
 	if err := ep.initUCI(); err != nil {
 		return nil, err
@@ -126,76 +120,75 @@ func (e *Process) setPosition(moves []string, baseFEN string) error {
 	return e.send(cmd)
 }
 
+// boardInfo parses Stockfish debug output (command `d`) to extract FEN, legal moves and check status.
+func (e *Process) boardInfo(moves []string, baseFEN string) (string, []string, bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.setPosition(moves, baseFEN); err != nil {
+		return "", nil, false, err
+	}
+	if err := e.send("d"); err != nil {
+		return "", nil, false, err
+	}
+	// Use a cheap perft to fetch legal moves.
+	if err := e.send("go perft 1"); err != nil {
+		return "", nil, false, err
+	}
+	fen := ""
+	legal := []string{}
+	inCheck := false
+	for {
+		line, err := e.readLine()
+		if err != nil {
+			return fen, legal, inCheck, err
+		}
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, "Nodes searched") {
+			return fen, legal, inCheck, nil
+		}
+		switch {
+		case strings.HasPrefix(l, "Fen:"):
+			fen = strings.TrimSpace(strings.TrimPrefix(l, "Fen:"))
+		case strings.HasPrefix(l, "Legal moves:"):
+			parts := strings.Fields(l)
+			if len(parts) > 2 {
+				legal = parts[2:]
+			} else {
+				legal = []string{}
+			}
+		case strings.HasPrefix(l, "Checkers:"):
+			val := strings.TrimSpace(strings.TrimPrefix(l, "Checkers:"))
+			if val != "" && val != "-" && val != "(none)" {
+				inCheck = true
+			} else {
+				inCheck = false
+			}
+		case strings.Contains(l, ":"):
+			parts := strings.SplitN(l, ":", 2)
+			mv := strings.TrimSpace(parts[0])
+			if len(mv) >= 4 && len(parts) == 2 {
+				legal = append(legal, mv)
+			}
+		}
+	}
+}
+
+// LegalMoves returns legal UCI moves using Stockfish debug output.
 func (e *Process) LegalMoves(moves []string, baseFEN string) ([]string, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if err := e.setPosition(moves, baseFEN); err != nil {
-		return nil, err
-	}
-	if err := e.send("legal"); err != nil {
-		return nil, err
-	}
-	line, err := e.waitFor("legal")
-	if err != nil {
-		return nil, err
-	}
-	parts := strings.Fields(line)
-	if len(parts) <= 1 {
-		return []string{}, nil
-	}
-	return parts[1:], nil
+	_, legal, _, err := e.boardInfo(moves, baseFEN)
+	return legal, err
 }
 
+// FEN returns the current FEN using Stockfish debug output.
 func (e *Process) FEN(moves []string, baseFEN string) (string, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if err := e.setPosition(moves, baseFEN); err != nil {
-		return "", err
-	}
-	if err := e.send("fen"); err != nil {
-		return "", err
-	}
-	line, err := e.waitFor("fen")
-	if err != nil {
-		return "", err
-	}
-	if idx := strings.IndexByte(line, ' '); idx >= 0 && idx+1 < len(line) {
-		return line[idx+1:], nil
-	}
-	return "", errors.New("unexpected fen response: " + line)
+	fen, _, _, err := e.boardInfo(moves, baseFEN)
+	return fen, err
 }
 
+// InCheck reports if the side to move is in check.
 func (e *Process) InCheck(moves []string, baseFEN string) (bool, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if err := e.setPosition(moves, baseFEN); err != nil {
-		return false, err
-	}
-	if err := e.send("check"); err != nil {
-		return false, err
-	}
-	line, err := e.waitFor("check")
-	if err != nil {
-		return false, err
-	}
-	return strings.HasSuffix(line, "1"), nil
-}
-
-func parseScore(parts []string, idx int) (*int, *int) {
-	if idx+2 >= len(parts) {
-		return nil, nil
-	}
-	switch parts[idx+1] {
-	case "cp":
-		if v, err := strconv.Atoi(parts[idx+2]); err == nil {
-			return &v, nil
-		}
-	case "mate":
-		if v, err := strconv.Atoi(parts[idx+2]); err == nil {
-			return nil, &v
-		}
-	}
-	return nil, nil
+	_, _, inCheck, err := e.boardInfo(moves, baseFEN)
+	return inCheck, err
 }
 
 func (e *Process) BestMove(moves []string, moveTimeMS, depth int, baseFEN string) (string, *int, error) {
@@ -262,29 +255,21 @@ type AnalyzeLine struct {
 }
 
 type AnalyzeResult struct {
-	BestMove string        `json:"bestmove"`
-	Score    *int          `json:"score,omitempty"`
-	Mate     *int          `json:"mate,omitempty"`
-	PV       []string      `json:"pv,omitempty"`
-	Depth    *int          `json:"depth,omitempty"`
-	SelDepth *int          `json:"seldepth,omitempty"`
-	Nodes    *int          `json:"nodes,omitempty"`
-	NPS      *int          `json:"nps,omitempty"`
-	Lines    []AnalyzeLine `json:"lines,omitempty"`
-	BaseFEN  string        `json:"base_fen,omitempty"`
-	EvalHistory []EvalPoint `json:"eval_history,omitempty"`
-}
-
-type EvalPoint struct {
-	Ply   int  `json:"ply"`
-	Score *int `json:"score,omitempty"`
-	Mate  *int `json:"mate,omitempty"`
+	BestMove  string        `json:"bestmove"`
+	Score     *int          `json:"score,omitempty"`
+	Mate      *int          `json:"mate,omitempty"`
+	PV        []string      `json:"pv,omitempty"`
+	Depth     *int          `json:"depth,omitempty"`
+	SelDepth  *int          `json:"seldepth,omitempty"`
+	Nodes     *int          `json:"nodes,omitempty"`
+	NPS       *int          `json:"nps,omitempty"`
+	Lines     []AnalyzeLine `json:"lines,omitempty"`
+	BaseFEN   string        `json:"base_fen,omitempty"`
 }
 
 func (e *Process) Analyze(moves []string, moveTimeMS, depth int, baseFEN string, multipv int) (*AnalyzeResult, error) {
 	best := "0000"
 	lines := make(map[int]AnalyzeLine)
-	history := make([]EvalPoint, 0, len(moves)+2)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := e.setPosition(moves, baseFEN); err != nil {
@@ -331,14 +316,8 @@ func (e *Process) Analyze(moves []string, moveTimeMS, depth int, baseFEN string,
 					if cp, mate := parseScore(parts, i); cp != nil {
 						entry.Score = cp
 						entry.Mate = nil
-						if len(moves) > 0 {
-							history = append(history, EvalPoint{Ply: len(moves), Score: cp})
-						}
 					} else if mate != nil {
 						entry.Mate = mate
-						if len(moves) > 0 {
-							history = append(history, EvalPoint{Ply: len(moves), Mate: mate})
-						}
 					}
 				case "pv":
 					if i+1 < len(parts) {
@@ -397,7 +376,6 @@ func (e *Process) Analyze(moves []string, moveTimeMS, depth int, baseFEN string,
 	var result AnalyzeResult
 	result.BestMove = best
 	result.Lines = ordered
-	result.EvalHistory = history
 	if len(ordered) > 0 {
 		first := ordered[0]
 		result.Score = first.Score
@@ -411,20 +389,19 @@ func (e *Process) Analyze(moves []string, moveTimeMS, depth int, baseFEN string,
 	return &result, nil
 }
 
-func (e *Process) CPULoad() *float64 {
-	if e.proc == nil {
-		return nil
+func parseScore(parts []string, idx int) (*int, *int) {
+	if idx+2 >= len(parts) {
+		return nil, nil
 	}
-	if pct, err := e.proc.CPUPercentWithContext(context.Background()); err == nil {
-		return &pct
+	switch parts[idx+1] {
+	case "cp":
+		if v, err := strconv.Atoi(parts[idx+2]); err == nil {
+			return &v, nil
+		}
+	case "mate":
+		if v, err := strconv.Atoi(parts[idx+2]); err == nil {
+			return nil, &v
+		}
 	}
-	return nil
-}
-
-func (e *Process) PID() *int {
-	if e == nil || e.cmd == nil || e.cmd.Process == nil {
-		return nil
-	}
-	pid := e.cmd.Process.Pid
-	return &pid
+	return nil, nil
 }

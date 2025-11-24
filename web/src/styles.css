@@ -130,6 +130,53 @@ select {
   overflow: hidden;
 }
 
+.gameover-overlay {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.75));
+  display: grid;
+  place-items: center;
+  z-index: 300;
+  cursor: pointer;
+}
+
+.gameover-card {
+  position: relative;
+  background: rgba(13, 17, 13, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 18px 20px;
+  min-width: 220px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.02);
+  cursor: default;
+}
+
+.gameover-card .close-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  border: none;
+  background: rgba(255, 255, 255, 0.06);
+  color: #cfd8e3;
+  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  transition: background 120ms ease, transform 80ms ease;
+}
+
+.gameover-card .close-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.gameover-card .close-btn:active {
+  transform: scale(0.96);
+}
+
 .board-stack {
   display: grid;
   grid-template-columns: 1fr;
@@ -271,6 +318,7 @@ select {
 }
 
 .piece {
+  position: relative;
   filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.4));
   display: inline-flex;
   align-items: center;
@@ -376,6 +424,10 @@ select {
 
 .piece-moving {
   animation: piece-slide 0.2s ease-out;
+  z-index: 120;
+  pointer-events: none;
+  animation-fill-mode: both;
+  position: relative;
 }
 
 .piece:active img,
@@ -386,7 +438,79 @@ select {
 
 .piece-dragging {
   transition: none;
-  z-index: 3;
+  z-index: 140;
+  pointer-events: none;
+  position: relative;
+}
+
+.drag-ghost {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 150;
+  display: grid;
+  place-items: center;
+}
+
+.moving-ghost {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  pointer-events: none;
+  z-index: 200;
+  transform: translate(0, 0);
+  animation: move-ghost 0.2s ease-out forwards;
+}
+
+.capture-ghost {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  pointer-events: none;
+  z-index: 35;
+  display: grid;
+  place-items: center;
+  transition: opacity 0.2s ease-out;
+}
+
+.captured-piece {
+  opacity: 0.85;
+}
+
+.captured-fade {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  animation: capture-fade 0.2s ease-out forwards;
+  z-index: 80;
+}
+
+.piece-dragging,
+.piece-moving {
+  filter: drop-shadow(0 12px 18px rgba(0, 0, 0, 0.45));
+  z-index: 60;
+}
+
+@keyframes move-ghost {
+  from {
+    transform: translate(calc(var(--move-dx, 0) * -100%), calc(var(--move-dy, 0) * -100%));
+  }
+  to {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes capture-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 @keyframes piece-slide {
@@ -413,6 +537,7 @@ select {
   border-radius: 12px;
   padding: 8px 12px;
   color: var(--text);
+  transition: transform 80ms ease, box-shadow 140ms ease, background 120ms ease, border-color 120ms ease;
 }
 
 .pill.ghost {
@@ -422,6 +547,18 @@ select {
 .pill.danger {
   border-color: rgba(241, 112, 112, 0.65);
   color: #ffb3b3;
+}
+
+.pill:active {
+  transform: translateY(1px) scale(0.99);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(0, 0, 0, 0.15));
+}
+
+.pill:focus-visible {
+  outline: 2px solid rgba(88, 167, 255, 0.65);
+  outline-offset: 2px;
+  border-color: rgba(88, 167, 255, 0.65);
 }
 
 .tag {
